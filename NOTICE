@@ -1,0 +1,8 @@
+本仓库内各组件的归属与许可：
+
+- gl12-ndk        : 编译自 LeslieChou7/GhostLock-umi-mi10（Apache-2.0），依据 CVE-2026-43499 的 4.19 移植
+- kernelsu-umi.ko : SukiSU-Nova v3.0.0 4.19 适配产物（GPL-2.0），源自 Repobor/ghostlock-cve-2026-43499-4.19-thyme 的构建，vermagic 等长替换为 umi
+- setuproot*      : 本仓库原创（Apache-2.0），见 experiments/mt-ksu/src/setuproot*.c
+- ksu-setup.sh    : 改编自 Repobor 的 ksu-setup.sh（GPL-2.0）
+- apk/            : 本仓库原创（Apache-2.0），包含 Shizuku API 13.1.5（MIT）的引用
+- mi10_jailbreak.sh, mi10_ksu.sh 等脚本 : 本仓库原创（Apache-2.0）
