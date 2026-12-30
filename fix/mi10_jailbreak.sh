@@ -91,17 +91,21 @@ say "load=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null)"
 
 # ---------- 2. 部署 payload 到 /data/local/tmp/mi10 ----------
 mkdir -p "$W" || die "无法创建 $W"
-for f in gl12-ndk setuproot kernelsu-umi.ko ksu-setup.sh; do
+for f in gl12-ndk setuproot ksu-setup.sh; do
     src="$DIR/$f"
     [ -e "$src" ] || die "缺少文件 $src"
     cat "$src" > "$W/$f" || die "复制 $f 失败"
 done
+# setuproot 固定读 /data/local/tmp/mi10/k.ko：直接把 kernelsu-umi.ko 落盘成 k.ko，不保留冗余副本
+[ -e "$DIR/kernelsu-umi.ko" ] || die "缺少文件 $DIR/kernelsu-umi.ko"
+cat "$DIR/kernelsu-umi.ko" > "$W/k.ko" || die "复制 k.ko 失败"
+rm -f "$W/kernelsu-umi.ko"
 chmod 755 "$W/gl12-ndk" "$W/setuproot" "$W/ksu-setup.sh"
-chmod 644 "$W/kernelsu-umi.ko"
+chmod 644 "$W/k.ko"
 echo -n com.sukisu.nova > "$W/mgr_pkg"
 
 if command -v sha256sum >/dev/null 2>&1; then
-    for pair in "gl12-ndk:$P_GL12_SHA" "setuproot:$P_SETUP_SHA" "kernelsu-umi.ko:$P_KO_SHA" "ksu-setup.sh:$P_KSC_SHA"; do
+    for pair in "gl12-ndk:$P_GL12_SHA" "setuproot:$P_SETUP_SHA" "k.ko:$P_KO_SHA" "ksu-setup.sh:$P_KSC_SHA"; do
         f=${pair%%:*}; want=${pair#*:}
         got=$(sha256sum "$W/$f" 2>/dev/null | awk '{print $1}')
         [ "$got" = "$want" ] || die "$W/$f sha256 不符（$got）；拷贝损坏，重拷再试"
