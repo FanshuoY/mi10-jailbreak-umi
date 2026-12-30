@@ -1,0 +1,21 @@
+name: actions-test
+
+on:
+  push:
+    paths:
+      - '.github/workflows/actions-test.yml'
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 探测 runner 与 Android NDK
+        run: |
+          echo "runner: $(uname -a)"
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME"
+          echo "ANDROID_NDK_LATEST_HOME=$ANDROID_NDK_LATEST_HOME"
+          ls -1 "$ANDROID_HOME/ndk" 2>/dev/null || true
+          CC="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
+          if [ -x "$CC" ]; then "$CC" --version; else echo "clang wrapper not found: $CC"; find /usr/local/lib/android /opt -maxdepth 6 -name 'aarch64-linux-android29-clang' 2>/dev/null | head; fi
