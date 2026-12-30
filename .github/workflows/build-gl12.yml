@@ -1,0 +1,109 @@
+name: build-gl12
+
+on:
+  push:
+    paths:
+      - 'fix/**'
+      - '.github/workflows/build-gl12.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  LESLIE_REPO: LeslieChou7/GhostLock-umi-mi10
+  LESLIE_REF: master
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Fetch upstream source (LeslieChou7/GhostLock-umi-mi10)
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/leslie.zip "https://codeload.github.com/${LESLIE_REPO}/zip/refs/heads/${LESLIE_REF}"
+          unzip -q /tmp/leslie.zip -d /tmp/leslie
+          rm -rf upstream
+          mv "/tmp/leslie/GhostLock-umi-mi10-${LESLIE_REF}" upstream
+          ls -l upstream/src/core/gl12.c
+          sha256sum upstream/src/core/gl12.c
+
+      - name: Apply waiter-cleanup patch
+        run: |
+          set -euo pipefail
+          patch -p1 -d upstream < fix/patches/gl12-waiter-cleanup.patch
+          grep -n 'dangle_drop(fs)' upstream/src/core/gl12.c
+          grep -n 'main-exit' upstream/src/core/gl12.c
+
+      - name: Locate Android NDK
+        run: |
+          set -euo pipefail
+          NDK="${ANDROID_NDK_LATEST_HOME:-}"
+          if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then
+            NDK="$(ls -d /usr/local/lib/android/sdk/ndk/* 2>/dev/null | sort -V | tail -1)"
+          fi
+          test -n "$NDK" && test -d "$NDK"
+          CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
+          test -x "$CC"
+          echo "NDK=$NDK"
+          "$CC" --version | head -2
+          echo "NDK_ROOT=$NDK" >> "$GITHUB_ENV"
+
+      - name: Build gl12-ndk
+        run: |
+          set -euo pipefail
+          make -C upstream NDK_ROOT="$NDK_ROOT" API=29 PROJECT=umi
+          file upstream/build/gl12-umi
+          ls -l upstream/build/gl12-umi
+
+      - name: Package dist
+        run: |
+          set -euo pipefail
+          rm -rf dist && mkdir -p dist
+          cp upstream/build/gl12-umi dist/gl12-ndk
+          cp fix/ksu-setup.sh dist/ksu-setup.sh
+          cp apk/assets/setuproot dist/setuproot
+          cp apk/assets/kernelsu-umi.ko dist/kernelsu-umi.ko
+          GL12_SHA="$(sha256sum dist/gl12-ndk | awk '{print $1}')"
+          KSC_SHA="$(sha256sum dist/ksu-setup.sh | awk '{print $1}')"
+          sed -e "s/__GL12_SHA256__/${GL12_SHA}/" -e "s/__KSC_SHA256__/${KSC_SHA}/" fix/mi10_jailbreak.sh > dist/mi10_jailbreak.sh
+          chmod 755 dist/mi10_jailbreak.sh dist/ksu-setup.sh dist/gl12-ndk dist/setuproot
+          chmod 644 dist/kernelsu-umi.ko
+          (cd dist && sha256sum gl12-ndk setuproot kernelsu-umi.ko ksu-setup.sh mi10_jailbreak.sh > sha256.txt)
+          cat dist/sha256.txt
+          (cd dist && zip -q -9 ../mi10-jailbreak-fixed.zip gl12-ndk setuproot kernelsu-umi.ko ksu-setup.sh mi10_jailbreak.sh sha256.txt)
+          ls -l mi10-jailbreak-fixed.zip dist
+          {
+            echo '### build-gl12 产物'
+            echo ''
+            echo '```'
+            cat dist/sha256.txt
+            echo '```'
+            echo ''
+            echo "- gl12-ndk size: $(stat -c %s dist/gl12-ndk) bytes"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mi10-jailbreak-fixed
+          path: |
+            dist/
+            mi10-jailbreak-fixed.zip
+          retention-days: 30
+
+      - name: Commit dist back to repo
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f dist mi10-jailbreak-fixed.zip
+          if git diff --cached --quiet; then echo "dist unchanged"; exit 0; fi
+          git commit -m "build: 更新 patched gl12 产物 [skip ci]"
+          git push
