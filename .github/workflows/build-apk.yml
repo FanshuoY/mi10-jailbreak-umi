@@ -30,16 +30,31 @@ jobs:
           set -euo pipefail
           python3 fix/apk/repack_apk.py apk/mi10-jailbreak.apk dist mi10-jailbreak-fixed-unsigned.apk
 
+      - name: Ensure signing keystore
+        run: |
+          set -euo pipefail
+          KS=fix/apk/mi10fix.jks
+          if [ ! -f "$KS" ]; then
+            keytool -genkeypair -keystore "$KS" -storepass android -keypass android \
+              -alias mi10fix -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=mi10-fix,O=umi,C=CN"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -f "$KS"
+            git commit -m "chore: 固定 APK 签名密钥（后续重打包免卸载） [skip ci]"
+            git push
+          fi
+          ls -l "$KS"
+
       - name: Zipalign and sign
         run: |
           set -euo pipefail
           BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
           echo "build-tools=$BT"
-          keytool -genkeypair -keystore /tmp/mi10fix.jks -storepass android -keypass android \
-            -alias mi10fix -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=mi10-fix,O=umi,C=CN"
+          KS=fix/apk/mi10fix.jks
+          [ -f "$KS" ] || { echo "缺少固定签名密钥 $KS"; exit 1; }
           "$BT/zipalign" -f -p 4 mi10-jailbreak-fixed-unsigned.apk mi10-jailbreak-fixed-aligned.apk
-          "$BT/apksigner" sign --ks /tmp/mi10fix.jks --ks-pass pass:android --key-pass pass:android \
+          "$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android \
             --out mi10-jailbreak-fixed.apk mi10-jailbreak-fixed-aligned.apk
           "$BT/apksigner" verify --verbose --print-certs mi10-jailbreak-fixed.apk
           ls -l mi10-jailbreak-fixed.apk
@@ -62,6 +77,9 @@ jobs:
           print('has __GL12_SHA256__ placeholder:', '__GL12_SHA256__' in txt)
           print('P_GL12_SHA line:', [l for l in txt.splitlines() if l.startswith('P_GL12_SHA=')])
           print('P_KSC_SHA line:', [l for l in txt.splitlines() if l.startswith('P_KSC_SHA=')])
+          print('script deploys k.ko:', '> "$W/k.ko"' in txt)
+          assert '> "$W/k.ko"' in txt, 'script missing k.ko deploy'
+          assert 'chmod 644 "$W/kernelsu-umi.ko"' not in txt, 'old kernelsu-umi.ko deploy still present'
           bad = z.testzip()
           print('testzip:', bad)
           assert bad is None
