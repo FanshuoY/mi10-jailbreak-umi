@@ -1,0 +1,95 @@
+name: build-apk
+
+on:
+  push:
+    paths:
+      - 'fix/apk/**'
+      - '.github/workflows/build-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Check dist files
+        run: |
+          set -euo pipefail
+          ls -l dist
+          (cd dist && sha256sum -c sha256.txt)
+
+      - name: Repack APK (replace assets)
+        run: |
+          set -euo pipefail
+          python3 fix/apk/repack_apk.py apk/mi10-jailbreak.apk dist mi10-jailbreak-fixed-unsigned.apk
+
+      - name: Zipalign and sign
+        run: |
+          set -euo pipefail
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          echo "build-tools=$BT"
+          keytool -genkeypair -keystore /tmp/mi10fix.jks -storepass android -keypass android \
+            -alias mi10fix -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=mi10-fix,O=umi,C=CN"
+          "$BT/zipalign" -f -p 4 mi10-jailbreak-fixed-unsigned.apk mi10-jailbreak-fixed-aligned.apk
+          "$BT/apksigner" sign --ks /tmp/mi10fix.jks --ks-pass pass:android --key-pass pass:android \
+            --out mi10-jailbreak-fixed.apk mi10-jailbreak-fixed-aligned.apk
+          "$BT/apksigner" verify --verbose --print-certs mi10-jailbreak-fixed.apk
+          ls -l mi10-jailbreak-fixed.apk
+          sha256sum mi10-jailbreak-fixed.apk
+
+      - name: Verify repacked APK contents
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import zipfile, hashlib
+          z = zipfile.ZipFile('mi10-jailbreak-fixed.apk')
+          print('entries:', z.namelist())
+          print('META-INF:', [n for n in z.namelist() if n.startswith('META-INF/')])
+          for f in ['gl12-ndk', 'setuproot', 'kernelsu-umi.ko', 'ksu-setup.sh', 'mi10_jailbreak.sh']:
+              h = hashlib.sha256(z.read('assets/' + f)).hexdigest()
+              want = dict(l.split()[::-1] for l in open('dist/sha256.txt') if l.strip())[f]
+              print('%-20s %s %s' % (f, h, 'OK' if h == want else 'MISMATCH want ' + want))
+              assert h == want
+          txt = z.read('assets/mi10_jailbreak.sh').decode()
+          print('has __GL12_SHA256__ placeholder:', '__GL12_SHA256__' in txt)
+          print('P_GL12_SHA line:', [l for l in txt.splitlines() if l.startswith('P_GL12_SHA=')])
+          print('P_KSC_SHA line:', [l for l in txt.splitlines() if l.startswith('P_KSC_SHA=')])
+          bad = z.testzip()
+          print('testzip:', bad)
+          assert bad is None
+          PY
+          {
+            echo '### build-apk 产物'
+            echo ''
+            echo '```'
+            sha256sum mi10-jailbreak-fixed.apk
+            echo '```'
+            echo "- size: $(stat -c %s mi10-jailbreak-fixed.apk) bytes"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mi10-jailbreak-fixed-apk
+          path: mi10-jailbreak-fixed.apk
+          retention-days: 30
+
+      - name: Commit APK back to repo
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          sha256sum mi10-jailbreak-fixed.apk > mi10-jailbreak-fixed-apk.sha256
+          git add -f mi10-jailbreak-fixed.apk mi10-jailbreak-fixed-apk.sha256
+          if git diff --cached --quiet; then echo "apk unchanged"; exit 0; fi
+          git commit -m "build: mi10-jailbreak-fixed.apk (patched gl12 assets) [skip ci]"
+          git push
