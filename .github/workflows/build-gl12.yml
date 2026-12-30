@@ -57,9 +57,15 @@ jobs:
       - name: Build gl12-ndk
         run: |
           set -euo pipefail
-          make -C upstream NDK_ROOT="$NDK_ROOT" API=29 PROJECT=umi
-          file upstream/build/gl12-umi
-          ls -l upstream/build/gl12-umi
+          CC="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
+          mkdir -p upstream/build
+          cd upstream
+          "$CC" -fPIE -static -O2 -g0 -Wall -Wextra -Isrc \
+            -Wno-unused-parameter -Wno-sign-compare -Wno-unused-function -Wno-unused-variable \
+            src/core/gl12.c -o build/gl12-umi -pthread
+          file build/gl12-umi
+          ls -l build/gl12-umi
+          sha256sum build/gl12-umi
 
       - name: Package dist
         run: |
